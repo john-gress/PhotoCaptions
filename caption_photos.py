@@ -12,7 +12,7 @@ white caption strip added below it containing:
   - Any other metadata fields found in the JSON that aren't already covered
 
 Usage:
-    pip install Pillow requests
+    pip install Pillow requests pillow-heif   (pillow-heif is only needed for HEIC/HEIF photos)
     python caption_photos.py <input_folder> <output_folder> [options]
 
 Options:
@@ -65,7 +65,18 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.heic', '.webp', '.gif', '.bmp', '.tiff'}
+# HEIC/HEIF support is optional: Pillow can't read these formats on its
+# own, so we register the pillow-heif plugin if it's installed.
+try:
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+    HEIF_OK = True
+except ImportError:
+    HEIF_OK = False
+
+HEIF_EXTS = {'.heic', '.heif'}
+
+IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.heic', '.heif', '.webp', '.gif', '.bmp', '.tiff'}
 VIDEO_EXTS = {'.mp4', '.mov', '.avi', '.m4v', '.3gp', '.mpg', '.mpeg', '.wmv', '.mkv'}
 EDITED_SUFFIX = '-edited'
 
@@ -538,6 +549,13 @@ def main():
     out_root = Path(args.output_folder)
 
     all_images = [p for p in in_root.rglob('*') if p.suffix.lower() in IMAGE_EXTS]
+
+    if not HEIF_OK:
+        heif_files = [p for p in all_images if p.suffix.lower() in HEIF_EXTS]
+        if heif_files:
+            print(f"[warning] Found {len(heif_files)} HEIC/HEIF file(s) but pillow-heif "
+                  f"is not installed, so they will fail. Fix with: pip3 install pillow-heif\n")
+
     images_to_process = select_images(all_images)
 
     count = 0
@@ -550,6 +568,9 @@ def main():
             continue
         rel = image_path.relative_to(in_root)
         out_path = out_root / rel
+        if image_path.suffix.lower() in HEIF_EXTS:
+            # Captioned HEIC photos are saved as JPEG for compatibility
+            out_path = out_path.with_suffix('.jpg')
         try:
             caption_image(
                 image_path, json_path, out_path,

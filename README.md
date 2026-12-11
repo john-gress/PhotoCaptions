@@ -23,10 +23,11 @@ and shared album comments.
 ## Requirements
 
 ```
-pip install Pillow requests
+pip install Pillow requests pillow-heif
 ```
 
-(`requests` is only needed if you use `--geocode`.)
+(`requests` is only needed if you use `--geocode`, and `pillow-heif` is
+only needed if your export contains HEIC/HEIF photos.)
 
 On macOS, if you hit an `externally-managed-environment` error from pip,
 use a virtual environment instead:
@@ -34,7 +35,7 @@ use a virtual environment instead:
 ```
 python3 -m venv photo-venv
 source photo-venv/bin/activate
-pip install Pillow requests
+pip install Pillow requests pillow-heif
 ```
 
 ## Basic usage
@@ -74,6 +75,18 @@ etc.) are intentionally left out of the caption.
 
 ## Notes and known behaviors
 
+- **HEIC/HEIF photos**: supported when `pillow-heif` is installed. The
+  captioned output is saved as a `.jpg` (e.g. `IMG_1234.heic` becomes
+  `IMG_1234.jpg` in the output folder) for compatibility; the caption's
+  `File:` line still shows the original `.heic` name. If `pillow-heif`
+  isn't installed, the script prints a warning at startup with the
+  number of HEIC files found, and those files will fail. If a folder
+  holds both `IMG_1234.heic` and `IMG_1234.jpg`, their outputs would
+  share a name and one would overwrite the other.
+- **Location of 0, 0**: Google often stores latitude 0 and longitude 0
+  for photos with no real GPS data. The script treats that as "no
+  location" and leaves the Location line out entirely (no geocoding
+  attempt, no coordinates shown). This is expected, not a bug.
 - **Orientation**: photos are auto-rotated to match their EXIF orientation
   tag before captioning, so the output matches what you see in Photos/Preview.
 - **`-edited` files**: if both `IMG_1234.jpg` and `IMG_1234-edited.jpg`
