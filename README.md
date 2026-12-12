@@ -47,6 +47,13 @@ python3 caption_photos.py <input_folder> <output_folder> [options]
 `<input_folder>` should point at the extracted Takeout folder containing
 the photo + `.json` pairs, e.g. `"Takeout/Google Photos/Photos from 2019"`.
 
+To only fix timestamps on the source files, with no captioning or output
+folder, use `--touch-only`:
+
+```
+python3 caption_photos.py <input_folder> --touch-only
+```
+
 ## Options
 
 | Flag | What it does |
@@ -56,6 +63,7 @@ the photo + `.json` pairs, e.g. `"Takeout/Google Photos/Photos from 2019"`.
 | `--font-size N` | Forces a fixed caption font size in pixels, identical on every image regardless of resolution. |
 | `--font-scale N` | Divisor for the default auto-scaled font size (`font_size = image_width / N`). Lower = larger text, higher = smaller. Default is `60`. Keeps caption text visually proportional across photos of different resolutions. Ignored if `--font-size` is set. |
 | `--touch-source` | Also sets the modified time of **original source files** (in the input folder) to match the "Taken" date: the source image and its JSON sidecar for photos, or the source video and its JSON sidecar for videos. For `-edited` photos, the corresponding non-edited original is touched too. This modifies your Takeout export in place — off by default. |
+| `--touch-only` | Standalone mode: skips captioning and output entirely and only sets the modified time of the source photos, videos and JSON sidecars to match the "Taken" date. No output folder is needed. For `-edited` photos, the edited file, the non-edited original and the JSON all get the same timestamp. Images are never opened, so it runs quickly. Modifies your Takeout export in place. |
 
 ## What's in the caption
 

@@ -37,6 +37,11 @@ Options:
                             original is touched too, so both share the
                             same timestamp. This modifies your Takeout
                             export in place - off by default.
+    --touch-only            Standalone mode: no captioning, no output
+                            folder. Only sets the modified time of the
+                            source photos, videos and JSON sidecars to
+                            match photoTakenTime (usage:
+                            caption_photos.py <input_folder> --touch-only).
 
 Notes:
   - <input_folder> should point at the folder(s) extracted from your
@@ -57,6 +62,7 @@ Notes:
 
 import json
 import os
+import re
 import time
 import argparse
 import textwrap
@@ -194,7 +200,7 @@ def base_stem(image_path: Path) -> str:
     return stem
 
 
-def select_images(all_images):
+def select_images(all_images, verbose=True):
     """Group images by (folder, base name, extension). When both an
     original and an '-edited' version exist, keep only the edited one."""
     groups = defaultdict(list)
@@ -208,7 +214,7 @@ def select_images(all_images):
         if edited:
             selected.extend(edited)
             for p in paths:
-                if p not in edited:
+                if p not in edited and verbose:
                     print(f"[skip] {p.name} - using edited version instead")
         else:
             selected.extend(paths)
@@ -232,6 +238,31 @@ def _fuzzy_json_match(image_path: Path, stem: str):
     return None
 
 
+_DUP_RE = re.compile(r'^(.*)\((\d+)\)$')
+
+
+def _dup_json_match(image_path: Path):
+    """Takeout handles duplicate filenames by moving the "(N)" to just
+    before ".json" in the sidecar name: the photo "IMG_086(1).JPG" has
+    the sidecar "IMG_086.JPG(1).json" (or
+    "IMG_086.JPG.supplemental-metadata(1).json", sometimes with the
+    "supplemental-metadata" part truncated). Find that sidecar."""
+    m = _DUP_RE.match(image_path.stem)
+    if not m:
+        return None
+    base, n = m.group(1), m.group(2)
+    prefix = (base + image_path.suffix).lower()
+    ending = f"({n}).json"
+    try:
+        for f in image_path.parent.iterdir():
+            name = f.name.lower()
+            if name.startswith(prefix) and name.endswith(ending):
+                return f
+    except OSError:
+        pass
+    return None
+
+
 def find_json_for_image(image_path: Path):
     """Google Takeout's JSON naming has varied over the years - try the
     known patterns, then fall back to a fuzzy filename match (Takeout
@@ -244,6 +275,10 @@ def find_json_for_image(image_path: Path):
             return c
 
     match = _fuzzy_json_match(image_path, image_path.stem)
+    if match:
+        return match
+
+    match = _dup_json_match(image_path)
     if match:
         return match
 
@@ -529,10 +564,78 @@ def process_videos(in_root: Path, out_root: Path, touch_source: bool = False):
     print(f"\nVideos: {linked} linked, {no_metadata} linked without metadata, {errors} errors.")
 
 
+def run_touch_only(in_root: Path):
+    """Standalone mode: no captioning, no output folder, no symlinks.
+    Walks the source folder and sets the modified time of every photo,
+    video and JSON sidecar to the photo's photoTakenTime. For '-edited'
+    photos, the edited file, the non-edited original and the JSON all
+    get the same timestamp. Images are never opened, so this is fast."""
+    all_images = [p for p in in_root.rglob('*') if p.suffix.lower() in IMAGE_EXTS]
+    videos = [p for p in in_root.rglob('*') if p.suffix.lower() in VIDEO_EXTS]
+
+    touched = 0
+    no_metadata = 0
+    errors = 0
+
+    # Photos: select_images keeps the edited version of each pair, and
+    # touch_source_files also stamps the non-edited original and the JSON.
+    for image_path in select_images(all_images, verbose=False):
+        json_path = find_json_for_image(image_path)
+        if not json_path:
+            print(f"[skip] No metadata found for {image_path}")
+            no_metadata += 1
+            continue
+        try:
+            with open(json_path, 'r', encoding='utf-8') as f:
+                meta = json.load(f)
+        except Exception as e:
+            print(f"[error] {image_path.name}: could not read metadata: {e}")
+            errors += 1
+            continue
+        taken_epoch = get_taken_epoch(meta)
+        if taken_epoch is None:
+            print(f"[skip] No photoTakenTime for {image_path.name}")
+            no_metadata += 1
+            continue
+        touch_source_files(image_path, json_path, taken_epoch)
+        touched += 1
+        print(f"[touched] {image_path.relative_to(in_root)}")
+
+    # Videos: touch the video and its JSON sidecar.
+    for video_path in videos:
+        json_path = find_json_for_image(video_path)
+        if not json_path:
+            print(f"[skip] No metadata found for {video_path}")
+            no_metadata += 1
+            continue
+        try:
+            with open(json_path, 'r', encoding='utf-8') as f:
+                meta = json.load(f)
+        except Exception as e:
+            print(f"[error] {video_path.name}: could not read metadata: {e}")
+            errors += 1
+            continue
+        taken_epoch = get_taken_epoch(meta)
+        if taken_epoch is None:
+            print(f"[skip] No photoTakenTime for {video_path.name}")
+            no_metadata += 1
+            continue
+        for target in (video_path, json_path):
+            try:
+                os.utime(target, (taken_epoch, taken_epoch))
+            except Exception as e:
+                print(f"    [warning] Could not set timestamp for {target.name}: {e}")
+        touched += 1
+        print(f"[touched] {video_path.relative_to(in_root)}")
+
+    print(f"\nDone. {touched} files touched, {no_metadata} skipped (no metadata/date), {errors} errors.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('input_folder', help='Root of the extracted Takeout Google Photos export')
-    ap.add_argument('output_folder', help='Where captioned images should be written')
+    ap.add_argument('output_folder', nargs='?', default=None,
+                     help='Where captioned images should be written (not used with --touch-only)')
     ap.add_argument('--geocode', action='store_true',
                      help='Reverse geocode GPS coordinates into a place name (needs internet + `pip install requests`; rate-limited to 1 req/sec)')
     ap.add_argument('--font-size', type=int, default=None,
@@ -543,9 +646,17 @@ def main():
                      help='Never include location info in captions (useful for scans with invalid GPS data)')
     ap.add_argument('--touch-source', action='store_true',
                      help='Also set the modified time of ORIGINAL source files (in the input folder) to match photoTakenTime: the source image and its JSON sidecar for photos, or the source video and its JSON sidecar for videos. For -edited photos, the corresponding non-edited original is touched too. This modifies your Takeout export in place.')
+    ap.add_argument('--touch-only', action='store_true',
+                     help='Standalone mode: skip captioning and output entirely, and only set the modified time of the source photos, videos and JSON sidecars to match photoTakenTime. No output folder is needed. Modifies your Takeout export in place.')
     args = ap.parse_args()
 
     in_root = Path(args.input_folder)
+
+    if args.touch_only:
+        run_touch_only(in_root)
+        return
+    if not args.output_folder:
+        ap.error("output_folder is required unless --touch-only is used")
     out_root = Path(args.output_folder)
 
     all_images = [p for p in in_root.rglob('*') if p.suffix.lower() in IMAGE_EXTS]
